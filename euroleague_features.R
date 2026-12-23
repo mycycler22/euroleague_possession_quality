@@ -158,6 +158,16 @@ trial_table = bayern_pan_spatial_plays |>
   left_join(zone_key, by = "Zone")
 
 
+trial_table_non_assist = trial_table |> 
+  filter(PlayType != "AS")
+
+trial_table_no_ft = trial_table_non_assist |> 
+  filter(!PlayType %in%  c("FTM", "FTA"))
+
+
+
+
+
 
 
 
