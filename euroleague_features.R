@@ -63,14 +63,6 @@ redundant_plays = c("TOUT", "TOUT_TV", "OUT", "IN", "CCH")
 bayern_pan_spatial_plays_copy = bayern_pan_spatial_plays |> 
   filter(!PlayType %in% redundant_plays)
 
-shooting_zones = bayern_pan_spatial_plays_copy |> 
-  group_by(TeamCode, Zone) |> 
-  summarise(
-       total_shots = n()
-  ) |> 
-  filter(Zone != " ") |> 
-  ungroup()
-
 
 
 bayern_pan_spatial_plays = bayern_pan_spatial_plays_copy |> 
@@ -157,12 +149,77 @@ trial_table = bayern_pan_spatial_plays |>
   mutate(Zone = new_zones(CoordX, CoordY)) |> 
   left_join(zone_key, by = "Zone")
 
-
 trial_table_non_assist = trial_table |> 
   filter(PlayType != "AS")
 
 trial_table_no_ft = trial_table_non_assist |> 
   filter(!PlayType %in%  c("FTM", "FTA"))
+
+
+experimental_set = trial_table |> 
+  filter(!PlayType %in% c("RV", "CM", "FTM", "FTA", "AS")) |> 
+  mutate(Fastbreak = ifelse())
+
+
+## Player data collection
+
+regular_season = euroleague_rounds_25_26 |> 
+  filter(PhaseTypeCode == "RS") |> 
+  select(SeasonCode, PhaseTypeCode, Round)
+
+regular_season_games = euroleaguer::getCompetitionGames(season_code = "E2025", round = regular_season$Round) |> 
+  select(SeasonCode, Identifier, GameCode)
+
+regular_season_pbp_list = euroleaguer:: getGamePlayByPlay("E2025", regular_season_games$GameCode)
+
+regular_season_pbp = regular_season_pbp_list$PlayByPlay |> 
+  mutate(Identifier = paste(SeasonCode, GameCode, sep = "_"),
+         game_id_play = paste(Identifier, NumberOfPlay, sep = "_")) |> 
+  select(Identifier, game_id_play, TeamCode, Player_ID, PlayType, PlayerName, Minute, Markertime, PlayInfo)
+
+regular_season_shots = euroleaguer::getGamePoints(season_code = "E2025", game_code = regular_season_games$GameCode)
+
+regular_season_shots_copy = regular_season_shots |> 
+  mutate(Zone = new_zones(CoordX, CoordY)) |> 
+  left_join(zone_key, by = "Zone")
+  
+regular_season_shots = regular_season_shots_copy |> 
+  mutate(Identifier = paste(SeasonCode, GameCode, sep = "_"),
+         game_id_play = paste(Identifier, NumberOfPlay, sep = "_")
+  ) |> 
+  select(Identifier, game_id_play, Player_ID, Player, Action_ID, Action, Points, CoordX, CoordY, Zone, Fastbreak, SecondChance, PointsOffTurnover,
+         Minute, Console, PointsA, PointsB, name.x) |> 
+  rename("Markertime" = Console,
+         "PlayerName" = Player,
+         "name" = name.x
+  )
+
+regular_season_spatial_plays = left_join(regular_season_pbp, regular_season_shots, by = c("Identifier", "game_id_play", "Player_ID", "PlayerName", 
+                                                                                             "Minute", "Markertime")) |> 
+  select(Identifier, game_id_play, TeamCode, Player_ID, PlayType, PlayerName, Minute, Markertime, Action, Points, CoordX, CoordY, Zone, name, Fastbreak, 
+         SecondChance, PointsOffTurnover, PointsA, PointsB) |> 
+  fill(PointsA, PointsB, .direction = "down")
+
+
+player_zone_performance = regular_season_spatial_plays |> 
+  group_by(Player_ID, PlayerName, TeamCode) |> 
+  mutate(
+    player_zone_a_shots = cumsum(Zone == "A")) |> 
+  ungroup() |> 
+  select(Player_ID, PlayerName, Zone, name, player_zone_a_shots)
+
+
+
+
+
+
+
+
+full_season_pbp
+
+
+
+
 
 
 
