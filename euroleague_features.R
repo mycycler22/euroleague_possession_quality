@@ -1,6 +1,7 @@
 library(euroleaguer)
 library(dplyr)
 library(tidyverse)
+library(lubridate)
 
 euroleague_history = euroleaguer::getCompetitionHistory("E")
 
@@ -147,7 +148,13 @@ zone_key = tribble(
 
 trial_table = bayern_pan_spatial_plays |> 
   mutate(Zone = new_zones(CoordX, CoordY)) |> 
-  left_join(zone_key, by = "Zone")
+  left_join(zone_key, by = "Zone") |> 
+  mutate(
+    fixed_time = game_id_play == "E2025_6_202",
+    Markertime = if_else(fixed_time, "07:00", Markertime),
+    Minute = if_else(fixed_time, 13, Minute)
+  )
+
 
 trial_table_non_assist = trial_table |> 
   filter(PlayType != "AS")
@@ -155,10 +162,88 @@ trial_table_non_assist = trial_table |>
 trial_table_no_ft = trial_table_non_assist |> 
   filter(!PlayType %in%  c("FTM", "FTA"))
 
+## Shot clock function
+
+ends_with_team = c("2PM", "2PA", "3PM", "3PA", "TO", "FTA", "FTM")
+
+shot_clock_estimate = function(clock, play, team, off_team){
+  out = rep(NA_real_, length(clock))
+  start_time = clock[1]
+  start_shot_clock = 24
+  for(i in seq_along(clock)){
+    if(i > 1 && !identical(off_team[i], off_team[i - 1])){
+      start_time = if(play[i] %in% "D") clock [i] 
+      else clock[i - 1]
+      start_shot_clock = 24
+    }
+    out[i] = start_shot_clock - (start_time - clock[i])
+    if(play[i] %in% "O"){
+      start_time = clock[i]; start_shot_clock = 14
+    }
+    else if (play[i] %in% c("CM", "CMU") && isTRUE(team[i] != off_team[i])){
+      start_time = clock[i]; start_shot_clock = max(out[i], 14)
+    }
+  }
+  
+  out
+  
+}
+
 
 experimental_set = trial_table |> 
-  filter(!PlayType %in% c("RV", "CM", "FTM", "FTA", "AS")) |> 
-  mutate(Fastbreak = ifelse())
+  filter(!PlayType %in% c("RV", "AS")) |>
+  mutate(
+    no_loc = CoordX == -1 & CoordY == -1,
+    CoordX = if_else(no_loc, NA, CoordX),
+    CoordY = if_else(no_loc, NA, CoordY),
+    shot_distance = round(sqrt(CoordX^2 + CoordY^2) / 30.48, 2),
+    row = row_number(),
+    period_start = PlayType %in% "BP" | Markertime %in% "10:00" | (Markertime %in% "5:00" & Minute >= 40),
+    period = case_when(
+      period_start ~ NA,
+      Minute <= 40 ~ ceiling(Minute/10),
+      .default = 4 + ceiling((Minute - 40)/5))
+      ) |>
+  group_by(Identifier) |> 
+  fill(period, .direction = "up") |> 
+  ungroup() |> 
+  mutate(
+    no_time = is.na(Markertime) | Markertime == "",
+    Markertime = case_when(
+      no_time & PlayType %in% "BP" & period <= 4 ~ "10:00",
+      no_time & PlayType %in% "BP" ~ "5:00",
+      .default = Markertime),
+    sec_left = period_to_seconds(ms(Markertime))
+  ) |> 
+  arrange(Identifier, row) |> 
+  group_by(Identifier, period) |> 
+  mutate(
+    clock = cummin(coalesce(sec_left, Inf)),
+    bad_time = sec_left > clock,
+    seconds_passed = lag(sec_left, default = first(sec_left)) - sec_left
+    ) |> 
+  ungroup() |>
+  mutate(off_team = if_else(PlayType %in% ends_with_team, TeamCode, NA)) |> 
+  group_by(Identifier, period) |> 
+  fill(off_team, .direction = "up") |> 
+  mutate(shot_clock = shot_clock_estimate(clock, PlayType, TeamCode, off_team)) |> 
+  ungroup() |> 
+  select(Identifier, game_id_play, TeamCode, Player_ID, PlayType, PlayerName, period,
+         Minute, Markertime, Action, Points, shot_clock,
+         shot_distance, Zone, name, pan_pts, mun_pts,
+         pan_fg_made, pan_fg_attempts, mun_fg_made, mun_fg_attempts, pan_fg_pct, mun_fg_pct,
+         pan_3fg_pct, mun_3fg_pct, pan_efg_pct, mun_efg_pct, bad_time)
+
+experimental_set = left_join(experimental_set, player_zone_performance, by= c("Player_ID", "PlayerName", "TeamCode", "Zone", "name"))
+
+## Limiting to Shots Only
+
+mun_pan_shots = experimental_set |> 
+  filter(PlayType %in% c("2PM", "2PA", "3PM", "3PA")) |> 
+  filter(!is.na(Zone))
+
+
+
 
 
 ## Player data collection
@@ -202,20 +287,18 @@ regular_season_spatial_plays = left_join(regular_season_pbp, regular_season_shot
 
 
 player_zone_performance = regular_season_spatial_plays |> 
-  group_by(Player_ID, PlayerName, TeamCode) |> 
+  filter(PlayType %in% c("2PM", "2PA", "3PM", "3PA"), !is.na(Zone)) |> 
   mutate(
-    player_zone_a_shots = cumsum(Zone == "A")) |> 
-  ungroup() |> 
-  select(Player_ID, PlayerName, Zone, name, player_zone_a_shots)
-
-
-
-
-
-
-
-
-full_season_pbp
+    made = as.integer(PlayType %in% c("2PM", "3PM")),
+    attempted = as.integer(PlayType %in% c("2PM", "2PA", "3PM", "3PA"))
+  ) |> 
+  group_by(Player_ID, PlayerName, TeamCode, Zone, name) |> 
+  summarise(
+    zone_shots_made = sum(made),
+    zone_shots_attempted = sum(attempted),
+    zone_fg_pct = (zone_shots_made/zone_shots_attempted) * 100
+  ) |> 
+    ungroup()
 
 
 
