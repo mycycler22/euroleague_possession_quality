@@ -189,6 +189,35 @@ shot_clock_estimate = function(clock, play, team, off_team){
   
 }
 
+## Possession Context Function
+
+add_possession_context = function(df, fastbreak_secs = 8){
+  df |>
+    group_by(Identifier, period) |>
+    mutate(
+      poss_id = consecutive_id(off_team),
+      prev_play = lag(PlayType),
+      prev_clock = lag(clock, default = first(clock))
+    ) |>
+    group_by(Identifier, period, poss_id) |>
+    mutate(
+      poss_start_type = case_when(
+        is.na(first(off_team)) ~ NA_character_,
+        is.na(first(prev_play)) ~ "period_start",
+        first(prev_play) == "TO" ~ "turnover",
+        any(PlayType == "D" & TeamCode == off_team) ~ "def_rebound",
+        .default = "other"),
+      poss_start_clock = if_else(first(PlayType) == "D", first(clock), first(prev_clock)),
+      secs_into_poss = poss_start_clock - clock,
+      off_turnover = poss_start_type == "turnover",
+      second_chance = lag(cumsum(PlayType == "O"), default = 0) > 0,
+      fastbreak = poss_start_type %in% c("turnover", "def_rebound") &
+        secs_into_poss <= fastbreak_secs & !second_chance
+    ) |>
+    ungroup() |>
+    select(-prev_play, -prev_clock)
+}
+
 
 experimental_set = trial_table |> 
   filter(!PlayType %in% c("RV", "AS")) |>
@@ -228,7 +257,8 @@ experimental_set = trial_table |>
   fill(off_team, .direction = "up") |> 
   mutate(shot_clock = shot_clock_estimate(clock, PlayType, TeamCode, off_team)) |> 
   ungroup() |> 
-  select(Identifier, game_id_play, TeamCode, Player_ID, PlayType, PlayerName, period,
+  add_possession_context() |> 
+  select(Identifier, game_id_play, poss_id, off_turnover, second_chance, fastbreak, TeamCode, Player_ID, PlayType, PlayerName, period,
          Minute, Markertime, Action, Points, shot_clock,
          shot_distance, Zone, name, pan_pts, mun_pts,
          pan_fg_made, pan_fg_attempts, mun_fg_made, mun_fg_attempts, pan_fg_pct, mun_fg_pct,
