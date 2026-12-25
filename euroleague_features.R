@@ -211,14 +211,14 @@ experimental_set = trial_table |>
     no_time = is.na(Markertime) | Markertime == "",
     Markertime = case_when(
       no_time & PlayType %in% "BP" & period <= 4 ~ "10:00",
-      no_time & PlayType %in% "BP" ~ "5:00",
+      no_time & PlayType %in% "BP" ~ "05:00",
       .default = Markertime),
     sec_left = period_to_seconds(ms(Markertime))
   ) |> 
   arrange(Identifier, row) |> 
   group_by(Identifier, period) |> 
   mutate(
-    clock = cummin(coalesce(sec_left, Inf)),
+    clock = cummin(coalesce(sec_left, if_else(period <= 4, 600, 300))),
     bad_time = sec_left > clock,
     seconds_passed = lag(sec_left, default = first(sec_left)) - sec_left
     ) |> 
